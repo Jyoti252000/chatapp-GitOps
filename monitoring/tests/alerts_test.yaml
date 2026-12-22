@@ -1,0 +1,183 @@
+# Unit tests for helm/chatapp/files/prometheus-rules.yaml.
+# Run:  promtool test rules monitoring/tests/alerts_test.yaml
+# Each alert has at least one case where it must fire and one where it must not,
+# so a broken expression or a wrong label fails CI instead of failing silently in production.
+rule_files:
+  - ../../helm/chatapp/files/prometheus-rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+  # --- CrashLoopBackOff -------------------------------------------------------
+  - interval: 1m
+    input_series:
+      - series: 'kube_pod_container_status_waiting_reason{namespace="chat-app", pod="backend-abc", container="chatapp-backend", reason="CrashLoopBackOff"}'
+        values: '1x10'
+      # Same reason in another namespace must be ignored.
+      - series: 'kube_pod_container_status_waiting_reason{namespace="other", pod="x", container="x", reason="CrashLoopBackOff"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: ChatappPodCrashLooping
+        exp_alerts: []          # still inside the 2m "for" window
+      - eval_time: 5m
+        alertname: ChatappPodCrashLooping
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              team: chatapp
+              namespace: chat-app
+              pod: backend-abc
+              container: chatapp-backend
+            exp_annotations:
+              summary: "backend-abc/chatapp-backend is in CrashLoopBackOff"
+              description: "Container chatapp-backend in pod backend-abc has been crash-looping for more than 2 minutes."
+              runbook_url: "https://github.com/Jyoti252000/chatapp-GitOps/blob/main/runbooks/ChatappPodCrashLooping.md"
+
+  # --- Deployment replicas unavailable ---------------------------------------
+  - interval: 1m
+    input_series:
+      - series: 'kube_deployment_spec_replicas{namespace="chat-app", deployment="backend"}'
+        values: '2x10'
+      - series: 'kube_deployment_status_replicas_available{namespace="chat-app", deployment="backend"}'
+        values: '1x10'
+      - series: 'kube_deployment_spec_replicas{namespace="chat-app", deployment="frontend"}'
+        values: '1x10'
+      - series: 'kube_deployment_status_replicas_available{namespace="chat-app", deployment="frontend"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ChatappDeploymentReplicasUnavailable
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: ChatappDeploymentReplicasUnavailable
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              team: chatapp
+              namespace: chat-app
+              deployment: backend
+            exp_annotations:
+              summary: "Deployment backend has unavailable replicas"
+              description: "1 replica(s) of backend have been unavailable for more than 5 minutes."
+              runbook_url: "https://github.com/Jyoti252000/chatapp-GitOps/blob/main/runbooks/ChatappDeploymentReplicasUnavailable.md"
+
+  # --- MongoDB not ready, then recovers --------------------------------------
+  - interval: 1m
+    input_series:
+      - series: 'kube_statefulset_replicas{namespace="chat-app", statefulset="mongodb"}'
+        values: '1x15'
+      - series: 'kube_statefulset_status_replicas_ready{namespace="chat-app", statefulset="mongodb"}'
+        values: '0x9 1x5'    # down for 10 minutes, then ready
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ChatappMongoDBNotReady
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              team: chatapp
+              namespace: chat-app
+              statefulset: mongodb
+            exp_annotations:
+              summary: "MongoDB is not ready"
+              description: "The mongodb StatefulSet has had fewer ready replicas than desired for more than 3 minutes. The backend cannot serve logins or messages."
+              runbook_url: "https://github.com/Jyoti252000/chatapp-GitOps/blob/main/runbooks/ChatappMongoDBNotReady.md"
+      - eval_time: 12m
+        alertname: ChatappMongoDBNotReady
+        exp_alerts: []          # resolved once the replica is ready
+
+  # --- OOMKilled: fires only when a restart actually happened recently --------
+  - interval: 1m
+    input_series:
+      - series: 'kube_pod_container_status_last_terminated_reason{namespace="chat-app", pod="backend-abc", container="chatapp-backend", reason="OOMKilled"}'
+        values: '1x30'
+      - series: 'kube_pod_container_status_restarts_total{namespace="chat-app", pod="backend-abc", container="chatapp-backend"}'
+        values: '0 0 0 0 0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ChatappContainerOOMKilled
+        exp_alerts: []          # no restart yet
+      - eval_time: 6m
+        alertname: ChatappContainerOOMKilled
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              team: chatapp
+              namespace: chat-app
+              pod: backend-abc
+              container: chatapp-backend
+            exp_annotations:
+              summary: "backend-abc/chatapp-backend was OOMKilled"
+              description: "Container chatapp-backend in pod backend-abc restarted in the last 10 minutes after running out of memory."
+              runbook_url: "https://github.com/Jyoti252000/chatapp-GitOps/blob/main/runbooks/ChatappContainerOOMKilled.md"
+      - eval_time: 25m
+        alertname: ChatappContainerOOMKilled
+        exp_alerts: []          # old OOM, no new restarts: stay quiet
+
+  # --- Memory near limit ------------------------------------------------------
+  - interval: 1m
+    input_series:
+      - series: 'container_memory_working_set_bytes{namespace="chat-app", pod="backend-abc", container="chatapp-backend", image="backend:sha"}'
+        values: '250000000x20'      # ~238Mi of a 256Mi limit (~93%)
+      - series: 'kube_pod_container_resource_limits{namespace="chat-app", pod="backend-abc", container="chatapp-backend", resource="memory"}'
+        values: '268435456x20'      # 256Mi
+      - series: 'container_memory_working_set_bytes{namespace="chat-app", pod="frontend-xyz", container="chatapp-frontend", image="frontend:sha"}'
+        values: '50000000x20'       # ~37% of 128Mi
+      - series: 'kube_pod_container_resource_limits{namespace="chat-app", pod="frontend-xyz", container="chatapp-frontend", resource="memory"}'
+        values: '134217728x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ChatappContainerMemoryNearLimit
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              team: chatapp
+              namespace: chat-app
+              pod: backend-abc
+              container: chatapp-backend
+            exp_annotations:
+              summary: "backend-abc/chatapp-backend is using over 90% of its memory limit"
+              description: "Memory use is at 93.13% of the limit. It will be OOMKilled if this keeps growing."
+              runbook_url: "https://github.com/Jyoti252000/chatapp-GitOps/blob/main/runbooks/ChatappContainerMemoryNearLimit.md"
+
+  # --- PVC pending ------------------------------------------------------------
+  - interval: 1m
+    input_series:
+      - series: 'kube_persistentvolumeclaim_status_phase{namespace="chat-app", persistentvolumeclaim="mongodb-storage-mongodb-0", phase="Pending"}'
+        values: '1x10'
+      - series: 'kube_persistentvolumeclaim_status_phase{namespace="chat-app", persistentvolumeclaim="mongodb-storage-mongodb-0", phase="Bound"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: ChatappPVCPending
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              team: chatapp
+              namespace: chat-app
+              persistentvolumeclaim: mongodb-storage-mongodb-0
+            exp_annotations:
+              summary: "PVC mongodb-storage-mongodb-0 is stuck in Pending"
+              description: "The volume claim has not been bound for more than 5 minutes, so the pod that needs it cannot start."
+              runbook_url: "https://github.com/Jyoti252000/chatapp-GitOps/blob/main/runbooks/ChatappPVCPending.md"
+
+  # --- PVC almost full --------------------------------------------------------
+  - interval: 1m
+    input_series:
+      - series: 'kubelet_volume_stats_available_bytes{namespace="chat-app", persistentvolumeclaim="mongodb-storage-mongodb-0"}'
+        values: '500000000x15'       # 0.5 GB free
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="chat-app", persistentvolumeclaim="mongodb-storage-mongodb-0"}'
+        values: '5000000000x15'      # of 5 GB -> 10% free
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: ChatappPVCAlmostFull
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              team: chatapp
+              namespace: chat-app
+              persistentvolumeclaim: mongodb-storage-mongodb-0
+            exp_annotations:
+              summary: "PVC mongodb-storage-mongodb-0 has less than 15% free space"
+              description: "Only 10% of the volume is free. MongoDB stops accepting writes when its disk fills."
+              runbook_url: "https://github.com/Jyoti252000/chatapp-GitOps/blob/main/runbooks/ChatappPVCAlmostFull.md"

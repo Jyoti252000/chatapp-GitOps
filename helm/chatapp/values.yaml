@@ -53,3 +53,13 @@ mongodb:
 
 secrets:
   jwtSecret: CHANGE_ME_placeholder
+
+monitoring:
+  # Deploy the PrometheusRule in files/prometheus-rules.yaml (skipped automatically
+  # if the cluster has no PrometheusRule CRD).
+  enabled: true
+  # kube-prometheus-stack only loads rules whose labels match its ruleSelector,
+  # which by default is release=<helm release name>. Change this if you installed
+  # the stack under another release name.
+  ruleLabels:
+    release: kube-prometheus-stack
