@@ -1,0 +1,64 @@
+name: SRE checks
+
+# Alerts, runbooks and SRE tooling are tested like code: a broken alert expression,
+# a runbook link that points nowhere, or a regression in the triage tools fails the build.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "helm/**"
+      - "monitoring/**"
+      - "runbooks/**"
+      - "sre/**"
+      - "tests/**"
+      - "requirements*.txt"
+      - ".github/workflows/sre-checks.yml"
+  pull_request:
+    paths:
+      - "helm/**"
+      - "monitoring/**"
+      - "runbooks/**"
+      - "sre/**"
+      - "tests/**"
+      - "requirements*.txt"
+      - ".github/workflows/sre-checks.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  alert-rules:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint alert rules
+        run: >
+          docker run --rm -v "$PWD:/repo" -w /repo --entrypoint promtool
+          prom/prometheus:v3.5.0 check rules helm/chatapp/files/prometheus-rules.yaml
+      - name: Unit-test alert rules
+        run: >
+          docker run --rm -v "$PWD:/repo" -w /repo --entrypoint promtool
+          prom/prometheus:v3.5.0 test rules monitoring/tests/alerts_test.yaml
+
+  helm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - name: Lint chart
+        run: helm lint helm/chatapp
+      - name: Render with the PrometheusRule CRD present
+        run: |
+          helm template chatapp helm/chatapp \
+            --api-versions monitoring.coreos.com/v1/PrometheusRule \
+            --show-only templates/prometheus-rules.yaml | grep -q "kind: PrometheusRule"
+
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - run: python -m pytest -q

@@ -1,0 +1,130 @@
+# Alerting rules for the chat app.
+#
+# This one file is the single source of truth:
+#   - the Helm chart wraps it in a PrometheusRule (templates/prometheus-rules.yaml),
+#     so ArgoCD deploys alerts the same way it deploys the app (GitOps), and
+#   - `promtool test rules monitoring/tests/alerts_test.yaml` unit-tests it in CI.
+#
+# Metrics come from kube-state-metrics, cAdvisor and the kubelet, all of which
+# kube-prometheus-stack scrapes out of the box. The namespace is fixed to
+# "chat-app" to match values.yaml and argocd/application.yaml.
+#
+# Every alert carries a runbook_url so whoever is on call lands on the fix,
+# not just the symptom.
+groups:
+  - name: chatapp.availability
+    rules:
+      - alert: ChatappPodCrashLooping
+        expr: |
+          max by (namespace, pod, container) (
+            kube_pod_container_status_waiting_reason{namespace="chat-app", reason="CrashLoopBackOff"}
+          ) == 1
+        for: 2m
+        labels:
+          severity: critical
+          team: chatapp
+        annotations:
+          summary: "{{ $labels.pod }}/{{ $labels.container }} is in CrashLoopBackOff"
+          description: "Container {{ $labels.container }} in pod {{ $labels.pod }} has been crash-looping for more than 2 minutes."
+          runbook_url: "https://github.com/Jyoti252000/chatapp-GitOps/blob/main/runbooks/ChatappPodCrashLooping.md"
+
+      - alert: ChatappDeploymentReplicasUnavailable
+        expr: |
+          (
+            kube_deployment_spec_replicas{namespace="chat-app"}
+            - kube_deployment_status_replicas_available{namespace="chat-app"}
+          ) > 0
+        for: 5m
+        labels:
+          severity: warning
+          team: chatapp
+        annotations:
+          summary: "Deployment {{ $labels.deployment }} has unavailable replicas"
+          description: "{{ $value }} replica(s) of {{ $labels.deployment }} have been unavailable for more than 5 minutes."
+          runbook_url: "https://github.com/Jyoti252000/chatapp-GitOps/blob/main/runbooks/ChatappDeploymentReplicasUnavailable.md"
+
+      - alert: ChatappMongoDBNotReady
+        expr: |
+          kube_statefulset_status_replicas_ready{namespace="chat-app", statefulset="mongodb"}
+            < kube_statefulset_replicas{namespace="chat-app", statefulset="mongodb"}
+        for: 3m
+        labels:
+          severity: critical
+          team: chatapp
+        annotations:
+          summary: "MongoDB is not ready"
+          description: "The mongodb StatefulSet has had fewer ready replicas than desired for more than 3 minutes. The backend cannot serve logins or messages."
+          runbook_url: "https://github.com/Jyoti252000/chatapp-GitOps/blob/main/runbooks/ChatappMongoDBNotReady.md"
+
+  - name: chatapp.resources
+    rules:
+      - alert: ChatappContainerOOMKilled
+        expr: |
+          (
+            max by (namespace, pod, container) (
+              kube_pod_container_status_last_terminated_reason{namespace="chat-app", reason="OOMKilled"}
+            ) == 1
+          )
+          and on (namespace, pod, container)
+          (
+            increase(kube_pod_container_status_restarts_total{namespace="chat-app"}[10m]) > 0
+          )
+        labels:
+          severity: warning
+          team: chatapp
+        annotations:
+          summary: "{{ $labels.pod }}/{{ $labels.container }} was OOMKilled"
+          description: "Container {{ $labels.container }} in pod {{ $labels.pod }} restarted in the last 10 minutes after running out of memory."
+          runbook_url: "https://github.com/Jyoti252000/chatapp-GitOps/blob/main/runbooks/ChatappContainerOOMKilled.md"
+
+      - alert: ChatappContainerMemoryNearLimit
+        expr: |
+          (
+            sum by (namespace, pod, container) (
+              container_memory_working_set_bytes{namespace="chat-app", container!="", image!=""}
+            )
+            /
+            sum by (namespace, pod, container) (
+              kube_pod_container_resource_limits{namespace="chat-app", resource="memory"}
+            )
+          ) > 0.9
+        for: 10m
+        labels:
+          severity: warning
+          team: chatapp
+        annotations:
+          summary: "{{ $labels.pod }}/{{ $labels.container }} is using over 90% of its memory limit"
+          description: "Memory use is at {{ $value | humanizePercentage }} of the limit. It will be OOMKilled if this keeps growing."
+          runbook_url: "https://github.com/Jyoti252000/chatapp-GitOps/blob/main/runbooks/ChatappContainerMemoryNearLimit.md"
+
+  - name: chatapp.storage
+    rules:
+      - alert: ChatappPVCPending
+        expr: |
+          max by (namespace, persistentvolumeclaim) (
+            kube_persistentvolumeclaim_status_phase{namespace="chat-app", phase="Pending"}
+          ) == 1
+        for: 5m
+        labels:
+          severity: warning
+          team: chatapp
+        annotations:
+          summary: "PVC {{ $labels.persistentvolumeclaim }} is stuck in Pending"
+          description: "The volume claim has not been bound for more than 5 minutes, so the pod that needs it cannot start."
+          runbook_url: "https://github.com/Jyoti252000/chatapp-GitOps/blob/main/runbooks/ChatappPVCPending.md"
+
+      - alert: ChatappPVCAlmostFull
+        expr: |
+          (
+            kubelet_volume_stats_available_bytes{namespace="chat-app"}
+            /
+            kubelet_volume_stats_capacity_bytes{namespace="chat-app"}
+          ) < 0.15
+        for: 10m
+        labels:
+          severity: warning
+          team: chatapp
+        annotations:
+          summary: "PVC {{ $labels.persistentvolumeclaim }} has less than 15% free space"
+          description: "Only {{ $value | humanizePercentage }} of the volume is free. MongoDB stops accepting writes when its disk fills."
+          runbook_url: "https://github.com/Jyoti252000/chatapp-GitOps/blob/main/runbooks/ChatappPVCAlmostFull.md"

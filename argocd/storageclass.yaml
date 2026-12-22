@@ -8,3 +8,5 @@ provisioner: ebs.csi.aws.com
 volumeBindingMode: WaitForFirstConsumer
 parameters:
   type: gp3
+# Lets a full MongoDB volume be grown in place (see runbooks/ChatappPVCAlmostFull.md).
+allowVolumeExpansion: true

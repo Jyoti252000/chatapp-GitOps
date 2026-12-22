@@ -1,0 +1,20 @@
+{{- /*
+Alerting rules, deployed by ArgoCD with the app.
+Only rendered when monitoring is enabled AND the cluster has the PrometheusRule
+CRD (installed by kube-prometheus-stack), so the chart still syncs on a bare cluster.
+The rules themselves live in files/prometheus-rules.yaml.
+*/ -}}
+{{- if and .Values.monitoring.enabled (.Capabilities.APIVersions.Has "monitoring.coreos.com/v1/PrometheusRule") }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: chatapp-alerts
+  namespace: {{ .Values.namespace }}
+  labels:
+    app.kubernetes.io/part-of: chatapp
+    {{- with .Values.monitoring.ruleLabels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+{{ .Files.Get "files/prometheus-rules.yaml" | indent 2 }}
+{{- end }}
