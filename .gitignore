@@ -2,5 +2,3 @@ docs/
 .venv/
 __pycache__/
 .pytest_cache/
-README.md
-README.docx
