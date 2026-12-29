@@ -1,0 +1,21 @@
+# Slack incoming-webhook URL for alert routing (helm/chatapp/files/alertmanager-routing.yaml).
+# Create it once in AWS Secrets Manager, e.g.:
+#   aws secretsmanager create-secret --name chatapp/alertmanager-slack-webhook \
+#     --secret-string 'https://hooks.slack.com/services/...'
+# then set monitoring.alertRouting.enabled: true in helm/chatapp/values.yaml.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: alertmanager-slack
+  namespace: chat-app
+spec:
+  secretStoreRef:
+    name: aws-secretsmanager
+    kind: SecretStore
+  target:
+    name: alertmanager-slack
+    creationPolicy: Owner
+  data:
+    - secretKey: url
+      remoteRef:
+        key: chatapp/alertmanager-slack-webhook

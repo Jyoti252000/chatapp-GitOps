@@ -1,0 +1,19 @@
+{{- /*
+The "Chatapp / Service overview" Grafana dashboard, deployed by ArgoCD with the app.
+kube-prometheus-stack's Grafana runs a sidecar that loads every ConfigMap carrying
+the grafana_dashboard label, so no manual import is needed.
+The dashboard itself lives in files/grafana-dashboard.json.
+*/ -}}
+{{- if and .Values.monitoring.enabled .Values.monitoring.dashboard.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: chatapp-grafana-dashboard
+  namespace: {{ .Values.namespace }}
+  labels:
+    app.kubernetes.io/part-of: chatapp
+    {{- toYaml .Values.monitoring.dashboard.labels | nindent 4 }}
+data:
+  chatapp-overview.json: |-
+{{ .Files.Get "files/grafana-dashboard.json" | indent 4 }}
+{{- end }}

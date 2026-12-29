@@ -21,7 +21,8 @@ spec:
               - kube-public
               - local-path-storage
               - kyverno
-              - external-secrets 
+              - external-secrets
+              - monitoring          # kube-prometheus-stack (third-party platform chart)
         - resources:
             kinds:
               - Pod

@@ -1,0 +1,22 @@
+{{- /*
+Routes chat-app alerts to Slack (critical -> on-call channel, warning -> alerts channel).
+Off by default: turn on monitoring.alertRouting.enabled once the "alertmanager-slack"
+Secret exists (see external-secrets/alertmanager-slack.yaml). Rendered only when the
+cluster has the AlertmanagerConfig CRD. The routing itself lives in
+files/alertmanager-routing.yaml (kept out of Helm templating so Alertmanager's own
+{{ }} message templates pass through untouched).
+*/ -}}
+{{- if and .Values.monitoring.enabled .Values.monitoring.alertRouting.enabled (.Capabilities.APIVersions.Has "monitoring.coreos.com/v1alpha1/AlertmanagerConfig") }}
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: AlertmanagerConfig
+metadata:
+  name: chatapp-routing
+  namespace: {{ .Values.namespace }}
+  labels:
+    app.kubernetes.io/part-of: chatapp
+    {{- with .Values.monitoring.ruleLabels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+{{ .Files.Get "files/alertmanager-routing.yaml" | indent 2 }}
+{{- end }}

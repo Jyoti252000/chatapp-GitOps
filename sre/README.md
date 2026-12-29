@@ -7,7 +7,7 @@ Prometheus and never change anything: fixes go through Git and ArgoCD.
 python -m venv .venv
 .venv/Scripts/activate            # Windows (macOS/Linux: source .venv/bin/activate)
 pip install -r requirements.txt -r requirements-dev.txt
-python -m pytest                  # 39 tests, no cluster needed
+python -m pytest                  # 50 tests, no cluster needed
 ```
 
 ## `sre.health`: what's broken right now?

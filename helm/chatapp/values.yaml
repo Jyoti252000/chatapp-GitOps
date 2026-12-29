@@ -63,3 +63,13 @@ monitoring:
   # the stack under another release name.
   ruleLabels:
     release: kube-prometheus-stack
+  # "Chatapp / Service overview" Grafana dashboard (files/grafana-dashboard.json),
+  # picked up by kube-prometheus-stack's Grafana dashboard sidecar via this label.
+  dashboard:
+    enabled: true
+    labels:
+      grafana_dashboard: "1"
+  # Slack routing for alerts (files/alertmanager-routing.yaml). Needs the
+  # "alertmanager-slack" Secret first: see external-secrets/alertmanager-slack.yaml.
+  alertRouting:
+    enabled: false
