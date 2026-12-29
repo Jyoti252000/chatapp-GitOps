@@ -136,6 +136,16 @@ Deploying the app is half the job. This part covers **running** it.
 - **Every alert has a runbook.** Each alert's `runbook_url` points to a page in [`runbooks/`](runbooks/)
   with triage commands, a diagnosis table and a GitOps-safe fix. A test fails if any alert's
   runbook is missing.
+- **Dashboard as code.** A "Chatapp / Service overview" Grafana dashboard
+  ([`helm/chatapp/files/grafana-dashboard.json`](helm/chatapp/files/grafana-dashboard.json)) ships as a
+  ConfigMap that Grafana's sidecar loads automatically: availability, firing alerts, restarts,
+  MongoDB status, memory/CPU vs limits, volume usage, and stuck containers. Every alert's signal has
+  a panel (a test enforces it), and CI checks every panel's PromQL with `promtool`.
+- **Alert routing.** An `AlertmanagerConfig` ([`helm/chatapp/files/alertmanager-routing.yaml`](helm/chatapp/files/alertmanager-routing.yaml))
+  pages `#chatapp-oncall` for critical alerts (10s wait, repeat hourly) and batches warnings to
+  `#chatapp-alerts`. Inhibit rules page once for the root cause: when MongoDB is down, the
+  backend's resulting crash-loop alerts are suppressed. The Slack webhook comes from AWS Secrets
+  Manager via External Secrets. Off by default until that secret exists (`monitoring.alertRouting.enabled`).
 - **Blameless postmortems** for real bugs hit while building this ([`postmortems/`](postmortems/)),
   each with prevent/detect/mitigate action items.
 - **SRE tooling** ([`sre/`](sre/)): a `sre.health` CLI that reports what's broken in a namespace and
@@ -146,18 +156,36 @@ Deploying the app is half the job. This part covers **running** it.
 python -m sre.health --namespace chat-app    # exit 0 healthy / 1 warning / 2 critical
 ```
 
+### Verified end to end on a live cluster
+
+All of this was run against kube-prometheus-stack on a local `kind` cluster running the real app:
+
+- Prometheus loaded all 3 rule groups, and `ChatappPodCrashLooping` **fired on a real failure**: the
+  backend was crash-looping with `MongoDB connection error: Authentication failed`. `sre.health`
+  pointed straight at it, and `kubectl logs --previous` confirmed the cause in one step.
+- Alertmanager **delivered the page** to the `#chatapp-oncall` route (captured with a stand-in
+  webhook receiver), with the summary and the runbook link.
+- Grafana auto-loaded the dashboard, and every panel returned live data except volume usage:
+  kind's local-path storage doesn't report kubelet volume stats, while EBS on EKS does.
+- Two real bugs found and fixed by the live run:
+  - **Kyverno blocked the monitoring stack.** `require-resource-limits` rejected
+    kube-prometheus-stack's install job. Fixed by excluding the `monitoring` platform namespace.
+  - **A misleading alert label.** `ChatappDeploymentReplicasUnavailable` named the
+    kube-state-metrics pod instead of the broken deployment, because the exporter adds its own
+    `pod` label. Fixed by aggregating by workload. The unit tests now include those labels, and
+    they fail against the old rules.
+
 ## Repo layout
 
 ```
 terraform/          VPC, EKS, ECR, IAM — the infrastructure
-helm/chatapp/        The application's Helm chart (incl. PrometheusRule alerts)
+helm/chatapp/        The application's Helm chart (incl. alerts, dashboard, alert routing)
 argocd/               ArgoCD Application definition + StorageClass
 kyverno/              Policy-as-code: no-root, resource limits required, no :latest tags
-external-secrets/    SecretStore + ExternalSecret definitions
+external-secrets/    SecretStore + ExternalSecret definitions (incl. Slack webhook)
 monitoring/tests/    promtool unit tests for the alert rules
 runbooks/            One runbook per alert
 postmortems/         Blameless postmortems + template
 sre/                 Health-check CLI and MCP triage server (Python)
 tests/               pytest suite for sre/ and alert↔runbook consistency
-docs/ROADMAP.md      Full build log, phase by phase
 ```

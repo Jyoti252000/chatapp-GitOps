@@ -11,6 +11,10 @@
 #
 # Every alert carries a runbook_url so whoever is on call lands on the fix,
 # not just the symptom.
+#
+# kube-state-metrics series also carry the exporter's own pod/instance labels, so
+# workload alerts aggregate "by" the workload name; otherwise the alert would name
+# the kube-state-metrics pod instead of the broken service (found in a live test).
 groups:
   - name: chatapp.availability
     rules:
@@ -31,8 +35,8 @@ groups:
       - alert: ChatappDeploymentReplicasUnavailable
         expr: |
           (
-            kube_deployment_spec_replicas{namespace="chat-app"}
-            - kube_deployment_status_replicas_available{namespace="chat-app"}
+            max by (namespace, deployment) (kube_deployment_spec_replicas{namespace="chat-app"})
+            - max by (namespace, deployment) (kube_deployment_status_replicas_available{namespace="chat-app"})
           ) > 0
         for: 5m
         labels:
@@ -45,8 +49,8 @@ groups:
 
       - alert: ChatappMongoDBNotReady
         expr: |
-          kube_statefulset_status_replicas_ready{namespace="chat-app", statefulset="mongodb"}
-            < kube_statefulset_replicas{namespace="chat-app", statefulset="mongodb"}
+          max by (namespace, statefulset) (kube_statefulset_status_replicas_ready{namespace="chat-app", statefulset="mongodb"})
+            < max by (namespace, statefulset) (kube_statefulset_replicas{namespace="chat-app", statefulset="mongodb"})
         for: 3m
         labels:
           severity: critical

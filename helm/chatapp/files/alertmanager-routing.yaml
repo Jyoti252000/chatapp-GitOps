@@ -1,0 +1,70 @@
+# Alert routing for the chat app: who gets told, how fast, and how often.
+#
+# Wrapped in an AlertmanagerConfig by templates/alertmanager-routing.yaml. The Prometheus
+# Operator scopes it to the chat-app namespace automatically, so it only ever routes
+# this app's alerts. The Slack webhook URL comes from the Secret "alertmanager-slack"
+# (key "url"), synced from AWS Secrets Manager by external-secrets/alertmanager-slack.yaml.
+#
+#   critical -> #chatapp-oncall, fast (10s group wait) and re-sent every hour until fixed
+#   warning  -> #chatapp-alerts, batched (1m group wait) and re-sent every 4 hours
+route:
+  receiver: chatapp-warnings
+  groupBy: [alertname, namespace, pod]
+  groupWait: 1m
+  groupInterval: 5m
+  repeatInterval: 4h
+  routes:
+    - receiver: chatapp-oncall
+      matchers:
+        - name: severity
+          value: critical
+      groupWait: 10s
+      repeatInterval: 1h
+
+receivers:
+  - name: chatapp-oncall
+    slackConfigs:
+      - apiURL:
+          name: alertmanager-slack
+          key: url
+        channel: "#chatapp-oncall"
+        sendResolved: true
+        title: '[{{ .Status | toUpper }}] {{ .CommonLabels.alertname }} ({{ .CommonLabels.severity }})'
+        text: |-
+          {{ range .Alerts }}*{{ .Annotations.summary }}*
+          {{ .Annotations.description }}
+          Runbook: {{ .Annotations.runbook_url }}
+          {{ end }}
+  - name: chatapp-warnings
+    slackConfigs:
+      - apiURL:
+          name: alertmanager-slack
+          key: url
+        channel: "#chatapp-alerts"
+        sendResolved: true
+        title: '[{{ .Status | toUpper }}] {{ .CommonLabels.alertname }} ({{ .CommonLabels.severity }})'
+        text: |-
+          {{ range .Alerts }}*{{ .Annotations.summary }}*
+          {{ .Annotations.description }}
+          Runbook: {{ .Annotations.runbook_url }}
+          {{ end }}
+
+inhibitRules:
+  # When MongoDB is down, the backend crash-loops and goes unavailable *because of it*.
+  # Page once, for the root cause, instead of three times.
+  - sourceMatch:
+      - name: alertname
+        value: ChatappMongoDBNotReady
+    targetMatch:
+      - name: alertname
+        value: ChatappPodCrashLooping|ChatappDeploymentReplicasUnavailable
+        matchType: "=~"
+    equal: [namespace]
+  # A pod that is already paging as critical doesn't also need its warnings.
+  - sourceMatch:
+      - name: severity
+        value: critical
+    targetMatch:
+      - name: severity
+        value: warning
+    equal: [namespace, pod]

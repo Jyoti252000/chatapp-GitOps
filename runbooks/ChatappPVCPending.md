@@ -23,8 +23,8 @@ kubectl -n kube-system get pods -l app.kubernetes.io/name=aws-ebs-csi-driver
 ## Fix
 - **No StorageClass:** apply `argocd/storageclass.yaml` (gp3).
 - **No driver or IAM:** reinstall the EBS CSI add-on and its Pod Identity association. These were
-  installed by hand, not in Terraform (see "Known gap" in `docs/ROADMAP.md`). Codifying them is the
-  permanent fix.
+  installed by hand, not in Terraform (a known gap), so a fresh `terraform apply` won't restore
+  them. Codifying them is the permanent fix.
 - **Kyverno blocking platform pods:** exclude platform namespaces (`kube-system` etc.) in the
   policy, as was done in commit `a18f68b`.
 

@@ -35,15 +35,17 @@ tests:
               runbook_url: "https://github.com/Jyoti252000/chatapp-GitOps/blob/main/runbooks/ChatappPodCrashLooping.md"
 
   # --- Deployment replicas unavailable ---------------------------------------
+  # Inputs carry kube-state-metrics' own pod/instance labels, as they do in a real
+  # cluster; exp_labels proves the alert names the deployment, not the exporter pod.
   - interval: 1m
     input_series:
-      - series: 'kube_deployment_spec_replicas{namespace="chat-app", deployment="backend"}'
+      - series: 'kube_deployment_spec_replicas{namespace="chat-app", deployment="backend", pod="kube-state-metrics-7c9fb78fb4-km5rr", instance="10.244.0.9:8080", job="kube-state-metrics"}'
         values: '2x10'
-      - series: 'kube_deployment_status_replicas_available{namespace="chat-app", deployment="backend"}'
+      - series: 'kube_deployment_status_replicas_available{namespace="chat-app", deployment="backend", pod="kube-state-metrics-7c9fb78fb4-km5rr", instance="10.244.0.9:8080", job="kube-state-metrics"}'
         values: '1x10'
-      - series: 'kube_deployment_spec_replicas{namespace="chat-app", deployment="frontend"}'
+      - series: 'kube_deployment_spec_replicas{namespace="chat-app", deployment="frontend", pod="kube-state-metrics-7c9fb78fb4-km5rr", instance="10.244.0.9:8080", job="kube-state-metrics"}'
         values: '1x10'
-      - series: 'kube_deployment_status_replicas_available{namespace="chat-app", deployment="frontend"}'
+      - series: 'kube_deployment_status_replicas_available{namespace="chat-app", deployment="frontend", pod="kube-state-metrics-7c9fb78fb4-km5rr", instance="10.244.0.9:8080", job="kube-state-metrics"}'
         values: '1x10'
     alert_rule_test:
       - eval_time: 3m
@@ -65,9 +67,9 @@ tests:
   # --- MongoDB not ready, then recovers --------------------------------------
   - interval: 1m
     input_series:
-      - series: 'kube_statefulset_replicas{namespace="chat-app", statefulset="mongodb"}'
+      - series: 'kube_statefulset_replicas{namespace="chat-app", statefulset="mongodb", pod="kube-state-metrics-7c9fb78fb4-km5rr", instance="10.244.0.9:8080", job="kube-state-metrics"}'
         values: '1x15'
-      - series: 'kube_statefulset_status_replicas_ready{namespace="chat-app", statefulset="mongodb"}'
+      - series: 'kube_statefulset_status_replicas_ready{namespace="chat-app", statefulset="mongodb", pod="kube-state-metrics-7c9fb78fb4-km5rr", instance="10.244.0.9:8080", job="kube-state-metrics"}'
         values: '0x9 1x5'    # down for 10 minutes, then ready
     alert_rule_test:
       - eval_time: 5m

@@ -39,6 +39,12 @@ jobs:
         run: >
           docker run --rm -v "$PWD:/repo" -w /repo --entrypoint promtool
           prom/prometheus:v3.5.0 test rules monitoring/tests/alerts_test.yaml
+      - name: Check PromQL syntax of every Grafana dashboard query
+        run: |
+          pip install pyyaml
+          python monitoring/tests/dashboard_queries.py > dashboard-rules.yaml
+          docker run --rm -v "$PWD:/repo" -w /repo --entrypoint promtool \
+            prom/prometheus:v3.5.0 check rules dashboard-rules.yaml
 
   helm:
     runs-on: ubuntu-latest
